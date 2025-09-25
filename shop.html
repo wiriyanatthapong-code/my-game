@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>มะแมวน้อย — ร้านสกิน</title>
+<style>
+ body{font-family:system-ui,Segoe UI,Arial;margin:0;background:#0b1020;color:#eef2ff}
+ .wrap{max-width:980px;margin:24px auto;padding:0 16px}
+ .card{border:1px solid #1e2645;background:#0f1530c0;border-radius:14px;padding:14px;margin:12px 0}
+ .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+ .item{border:1px solid #1f2c5c;border-radius:12px;padding:12px;background:#0e1537}
+ .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+ button{cursor:pointer;border:1px solid #2a3563;background:#131c41;color:#fff;border-radius:10px;padding:8px 12px}
+ .pill{display:inline-flex;gap:8px;align-items:center;border:1px solid #1f2c5c;background:#0d1536;border-radius:999px;padding:8px 12px}
+ code{background:#0c1434;padding:2px 6px;border-radius:6px}
+ #log{white-space:pre-wrap;font-family:ui-monospace,Consolas,monospace}
+ .preview{height:120px;border-radius:10px;border:1px solid #1f2c5c;background:#0c1434;display:flex;align-items:center;justify-content:center;margin-bottom:8px}
+ .admin{display:none; margin-bottom:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="row">
+      <button onclick="location.href='index.html'">← กลับหน้าหลัก</button>
+      <span id="account">บัญชี: -</span>
+      <span class="pill">ยอดเกม: <b id="gameBal">-</b> tBNB</span>
+      <span class="pill">สัญญา: <code id="addr">-</code></span>
+    </div>
+    <div class="row admin" id="adminRow">
+      <button id="seedBtn">ตั้งราคาเริ่มต้น (Owner)</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>🛒 ร้านสกิน (หักจากยอดเกม — buyWithBalance)</h3>
+    <div id="store" class="grid"></div>
+  </div>
+
+  <div class="card">
+    <div class="tiny">Log:</div>
+    <div id="log"></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/ethers@5/dist/ethers.umd.min.js"></script>
+<script>
+(()=> {
+  const CONTRACT = "0x11eB409E6Dd52D9F2828E4420a1024fa4b68f1c1"; // 👈 เปลี่ยนเป็น address จริง
+  const ABI = [
+    {"inputs":[{"internalType":"string","name":"uri_","type":"string"}],"stateMutability":"nonpayable","type":"constructor"},
+    {"inputs":[{"internalType":"uint256","name":"id","type":"uint256"}],"name":"priceWei","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"},
+    {"inputs":[{"internalType":"uint256","name":"id","type":"uint256"}],"name":"buyWithBalance","outputs":[],"stateMutability":"nonpayable","type":"function"},
+    {"inputs":[{"internalType":"address","name":"account","type":"address"},{"internalType":"uint256","name":"id","type":"uint256"}],"name":"balanceOf","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"},
+    {"inputs":[{"internalType":"address","name":"","type":"address"}],"name":"gameBalance","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"},
+    {"inputs":[],"name":"owner","outputs":[{"internalType":"address","name":"","type":"address"}],"stateMutability":"view","type":"function"},
+    {"inputs":[],"name":"seedDefaultPrices","outputs":[],"stateMutability":"nonpayable","type":"function"}
+  ];
+
+  let provider, signer, account, contract, ownerAddr;
+  const $=id=>document.getElementById(id);
+  const log=m=>{ $('log').textContent=(m+"\n")+$('log').textContent; console.log(m); };
+  $('addr').textContent = CONTRACT;
+
+  if (window.ethereum) {
+    ethereum.on('accountsChanged', ()=>location.reload());
+    ethereum.on('chainChanged',   ()=>location.reload());
+  }
+
+  async function ensureBsc(){
+    const id='0x61', now=await ethereum.request({method:'eth_chainId'});
+    if(now!==id){
+      try{ await ethereum.request({method:'wallet_switchEthereumChain', params:[{chainId:id}]}); }
+      catch(e){ if(e?.code===4902){ await ethereum.request({method:'wallet_addEthereumChain', params:[{chainId:id,chainName:'BNB Smart Chain Testnet',nativeCurrency:{name:'tBNB',symbol:'tBNB',decimals:18},rpcUrls:['https://data-seed-prebsc-1-s1.bnbchain.org:8545/'],blockExplorerUrls:['https://testnet.bscscan.com']} ]}); } else throw e; }
+    }
+  }
+
+  async function connect(){
+    if(!window.ethereum){ alert('ต้องติดตั้ง MetaMask'); return; }
+    await ensureBsc();
+    provider=new ethers.providers.Web3Provider(window.ethereum);
+    await provider.send('eth_requestAccounts',[]);
+    signer=provider.getSigner();
+    account=await signer.getAddress();
+    contract=new ethers.Contract(CONTRACT, ABI, signer);
+    $('account').textContent='บัญชี: '+account;
+
+    ownerAddr = await contract.owner().catch(()=>null);
+    if (ownerAddr && ownerAddr.toLowerCase() === account.toLowerCase()){
+      document.getElementById('adminRow').style.display='flex';
+      document.getElementById('seedBtn').onclick = seedPrices;
+    }
+
+    await refreshGameBal();
+    await renderStore();
+  }
+  connect();
+
+  async function refreshGameBal(){
+    const wei = await contract.gameBalance(account);
+    $('gameBal').textContent = ethers.utils.formatEther(wei);
+  }
+
+  // ===== สกิน + สีสำหรับพรีวิว =====
+  const SKINS = [
+    {id:1, name:'Classic (ฟรี)', priceText:'0.000000', body:'#f5f7ff', accent:'#f5f7ff', eye:'#0b1020'},
+    {id:2, name:'Shadow',        priceText:'0.000200', body:'#0f172a', accent:'#e2e8f0', eye:'#94a3b8'},
+    {id:3, name:'Ginger',        priceText:'0.000300', body:'#f59e0b', accent:'#fde68a', eye:'#0b1020'},
+    {id:4, name:'Galaxy',        priceText:'0.000500', body:'#7c3aed', accent:'#c4b5fd', eye:'#f5f7ff'},
+    {id:5, name:'Emerald',       priceText:'0.000400', body:'#065f46', accent:'#34d399', eye:'#ecfdf5'},
+  ];
+
+  function drawSkinPreview(hostId, skin){
+    const c=document.createElement('canvas'); c.width=220; c.height=120;
+    const ctx=c.getContext('2d');
+    ctx.fillStyle='#0b1a3d'; ctx.fillRect(0,90,220,30);
+    const x=40, y=58, w=44, h=28;
+    roundRect(ctx, x, y, w, h, 9, skin.body);
+    tri(ctx, x+6,y-6, x+14,y+2, x+2,y+2, skin.accent);
+    tri(ctx, x+28,y-6, x+36,y+2, x+24,y+2, skin.accent);
+    ctx.strokeStyle=skin.accent; ctx.lineWidth=4; ctx.lineCap='round';
+    ctx.beginPath(); ctx.moveTo(x+w-2,y+10); ctx.quadraticCurveTo(x+56,y,x+44,y+16); ctx.stroke();
+    blob(ctx, x+16,y+10,3, skin.eye); blob(ctx, x+28,y+10,3, skin.eye);
+    ctx.fillStyle='rgba(0,0,0,.35)'; ctx.beginPath(); ctx.ellipse(x+20,108,20,7,0,0,Math.PI*2); ctx.fill();
+    document.getElementById(hostId).innerHTML=""; document.getElementById(hostId).appendChild(c);
+  }
+  function roundRect(ctx,x,y,w,h,r,c){ ctx.fillStyle=c; ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); ctx.fill(); }
+  function tri(ctx,ax,ay,bx,by,cx,cy,color){ ctx.fillStyle=color; ctx.beginPath(); ctx.moveTo(ax,ay); ctx.lineTo(bx,by); ctx.lineTo(cx,cy); ctx.closePath(); ctx.fill(); }
+  function blob(ctx,x,y,r,c){ ctx.fillStyle=c; ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill(); }
+
+  async function isOwned(id){
+    if(id===1) return true;
+    const bal = await contract.balanceOf(account, id);
+    return bal.gt(0);
+  }
+  async function onChainPrice(id){
+    const wei = await contract.priceWei(id);
+    if(wei.eq(0)) return null;
+    return ethers.utils.formatEther(wei);
+  }
+
+  async function renderStore(){
+    const el=$('store'); el.innerHTML='';
+    for(const s of SKINS){
+      const owned = await isOwned(s.id);
+      const price = await onChainPrice(s.id) ?? s.priceText;
+      const div = document.createElement('div'); div.className='item';
+      div.innerHTML = `
+        <div class="preview" id="pv-${s.id}"></div>
+        <h4>${s.name}</h4>
+        <div>รหัส: ${s.id} • ราคา: <b>${price}</b> BNB</div>
+        <div class="row" style="margin-top:8px">
+          <button data-buy="${s.id}">${owned? 'ซื้ออีก (ของขวัญ)' : 'ซื้อ (หักยอดเกม)'}</button>
+          <button data-eq="${s.id}" ${owned||s.id===1?'':'disabled'}>Equip</button>
+          <span class="pill">${owned||s.id===1?'Owned':'Not owned'}</span>
+        </div>`;
+      el.appendChild(div);
+      drawSkinPreview(`pv-${s.id}`, s);
+    }
+    el.querySelectorAll('button[data-buy]').forEach(b=> b.onclick = ()=> buy(+b.dataset.buy));
+    el.querySelectorAll('button[data-eq]').forEach(b=> b.onclick = ()=> equip(+b.dataset.eq));
+  }
+
+  async function buy(id){
+    try{
+      const tx = await contract.buyWithBalance(id);
+      log('ซื้อสกินด้วยยอดเกม #' + id + ': ' + tx.hash);
+      await tx.wait();
+      log('✅ ซื้อสำเร็จ');
+      await renderStore();
+      await refreshGameBal();
+    }catch(e){ alert('ซื้อไม่สำเร็จ: ' + (e?.reason||e?.message||e)); }
+  }
+
+  async function seedPrices(){
+    try{
+      const tx = await contract.seedDefaultPrices();
+      log('ตั้งราคาเริ่มต้น: ' + tx.hash);
+      await tx.wait();
+      log('✅ ตั้งราคาเริ่มต้นสำเร็จ');
+      await renderStore();
+    }catch(e){ alert('seed ไม่สำเร็จ: ' + (e?.reason||e?.message||e)); }
+  }
+
+  function equip(id){
+    localStorage.setItem('catjump_skin', String(id));
+    alert('เลือกสกิน #' + id + ' แล้ว! เปิดหน้าเกมเพื่อใช้งาน');
+  }
+})();
+</script>
+</body>
+</html>

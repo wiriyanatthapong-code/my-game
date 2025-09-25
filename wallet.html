@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>มะแมวน้อย — เติม/ถอน</title>
+<style>
+  body{font-family:system-ui,Segoe UI,Arial;margin:0;background:#0b1020;color:#eef2ff}
+  .wrap{max-width:600px;margin:28px auto;padding:0 16px}
+  .card{border:1px solid #1e2645;background:#0f1530c0;border-radius:14px;padding:18px;margin:12px 0}
+  button{cursor:pointer;border:1px solid #2a3563;background:#131c41;color:#fff;
+         border-radius:10px;padding:10px 16px;margin-top:8px}
+  input{padding:8px;border-radius:8px;border:1px solid #2a3563;background:#0e1537;color:#fff;width:100%}
+  .pill{display:inline-flex;gap:8px;align-items:center;border:1px solid #1f2c5c;
+        background:#0d1536;border-radius:999px;padding:8px 12px}
+  #log{white-space:pre-wrap;font-family:ui-monospace,Consolas,monospace;font-size:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <button onclick="location.href='index.html'">← กลับหน้าหลัก</button>
+    <div style="margin-top:10px">
+      <span id="account" class="pill">บัญชี: -</span>
+      <span id="wallet" class="pill">กระเป๋า: - tBNB</span>
+      <span id="gameBal" class="pill">ยอดเกม: - tBNB</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>💰 เติมยอดเกม (deposit)</h3>
+    <input id="amtDep" placeholder="จำนวน BNB ที่จะเติม" />
+    <button onclick="deposit()">เติม</button>
+  </div>
+
+  <div class="card">
+    <h3>🏧 ถอนยอดเกม (withdraw)</h3>
+    <input id="amtWdr" placeholder="จำนวน BNB ที่จะถอน" />
+    <button onclick="withdraw()">ถอน</button>
+  </div>
+
+  <div class="card">
+    <h3>Log</h3>
+    <div id="log"></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/ethers@5/dist/ethers.umd.min.js"></script>
+<script>
+const CONTRACT = "0x11eB409E6Dd52D9F2828E4420a1024fa4b68f1c1";
+const ABI = [
+  {"inputs":[],"name":"deposit","outputs":[],"stateMutability":"payable","type":"function"},
+  {"inputs":[{"internalType":"uint256","name":"amount","type":"uint256"}],
+   "name":"withdraw","outputs":[],"stateMutability":"nonpayable","type":"function"},
+  {"inputs":[{"internalType":"address","name":"","type":"address"}],"name":"gameBalance",
+   "outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"}
+];
+
+let provider, signer, account, contract;
+const $ = id=>document.getElementById(id);
+const log = m => { $("log").textContent = m+"\n"+$("log").textContent; console.log(m); };
+
+async function connect(){
+  provider = new ethers.providers.Web3Provider(window.ethereum);
+  await provider.send("eth_requestAccounts",[]);
+  signer = provider.getSigner();
+  account = await signer.getAddress();
+  contract = new ethers.Contract(CONTRACT, ABI, signer);
+  $("account").textContent = "บัญชี: " + account.slice(0,6)+"..."+account.slice(-4);
+  refresh();
+}
+connect();
+
+async function refresh(){
+  const bal = await provider.getBalance(account);
+  $("wallet").textContent = "กระเป๋า: " + ethers.utils.formatEther(bal) + " tBNB";
+  const gbal = await contract.gameBalance(account);
+  $("gameBal").textContent = "ยอดเกม: " + ethers.utils.formatEther(gbal) + " tBNB";
+}
+
+// เติม
+async function deposit(){
+  try{
+    const val = $("amtDep").value;
+    const tx = await contract.deposit({value: ethers.utils.parseEther(val)});
+    log("กำลังส่งธุรกรรม deposit... " + tx.hash);
+    await tx.wait();
+    log("✅ เติมสำเร็จ");
+    refresh();
+  }catch(e){ alert("ผิดพลาด: " + (e?.reason||e?.message)); }
+}
+
+// ถอน
+async function withdraw(){
+  try{
+    const val = $("amtWdr").value;
+    const tx = await contract.withdraw(ethers.utils.parseEther(val));
+    log("กำลังส่งธุรกรรม withdraw... " + tx.hash);
+    await tx.wait();
+    log("✅ ถอนสำเร็จ");
+    refresh();
+  }catch(e){ alert("ผิดพลาด: " + (e?.reason||e?.message)); }
+}
+</script>
+</body>
+</html>
